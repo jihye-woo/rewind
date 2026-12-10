@@ -117,7 +117,7 @@ test('MCP: 대상 보기는 누구나, 고치기·되돌리기는 주인만', as
   const friendMcp = await users.newMcpKey(store, f.user, NOW);
   const call = async (key, name, args) => JSON.parse((await route({ method: 'POST', path: '/mcp/' + key, headers: {}, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }, deps)).body).result;
   const list = JSON.parse((await route({ method: 'POST', path: '/mcp/owner-mcp', headers: {}, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }, deps)).body).result.tools.map((t) => t.name);
-  assert.deepEqual(list, ['add_items', 'find_items', 'rewinds_targets', 'rewinds_apply', 'rewinds_history', 'rewinds_undo']);
+  assert.deepEqual(list, ['add_items', 'find_items', 'add_nuance', 'find_nuance', 'rewinds_targets', 'rewinds_apply', 'rewinds_history', 'rewinds_undo']);
   assert.ok((await call(friendMcp, 'rewinds_targets', {})).structuredContent.targets.length);
   const denied = await call(friendMcp, 'rewinds_apply', { updates: [{ sense_id: 'gorgeous', set: { note: 'x' } }] });
   assert.equal(denied.isError, true);

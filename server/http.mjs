@@ -9,6 +9,8 @@
  *   쿠키는 HttpOnly; Secure; SameSite=Strict; Path=<서비스 경로>; Max-Age=400일. 화면의 JS 는 키를 들고 있지 않는다.
  *   헤더가 없으면 손님이다. publicRead 이면 주인의 화면(항목·진도·세션)을 읽기 전용으로 보여 주고, 아니면 401.
  *   손님의 그 밖의 요청(쓰기·백업·관리)은 모두 401.
+ *   GET  /api/nuance              뉘앙스 묶음 + 내 진도 (별도 기능, nuance.mjs)          누구나 (손님은 주인의 진도)
+ *   PATCH/DELETE /api/nuance/{id}  뉘앙스 진도 저장, 묶음 지우기                    초대받은 사람
  *   GET  /api/me                  나는 누구인가 (role: owner | friend | guest)      누구나
  *   GET  /api/state               항목(내 진도를 얹어서) + 내 최근 세션, readOnly  누구나 (손님은 주인의 것)
  *   POST /api/invites/redeem      초대 코드 → 기기 열쇠                              누구나
@@ -31,6 +33,7 @@ import { handleMcp, SUPPORTED_VERSIONS } from './mcp.mjs';
 import * as service from './service.mjs';
 import * as users from './users.mjs';
 import * as google from './google.mjs';
+import * as nuance from './nuance.mjs';
 
 const MAX_BODY = 256 * 1024;
 const MAX_UA = 200;
@@ -242,6 +245,7 @@ async function handle(req, deps, method, path, auth) {
         const guest = user.role === 'guest';
         return json(200, { ...(await service.getState(store, guest ? users.OWNER : user)), readOnly: guest });
       }
+      if (path === '/api/nuance' && method === 'GET') return json(200, { groups: await nuance.listNuance(store, user), readOnly: user.role === 'guest' });
       if (user.role === 'guest') return json(401, READ_ONLY); // 손님은 읽기만. 쓰기·백업은 열쇠가 있어야 한다
 
       // 초대받은 사람
@@ -258,6 +262,12 @@ async function handle(req, deps, method, path, auth) {
       if (m && method === 'DELETE') { await service.deleteItem(store, decodeURIComponent(m[1])); return empty(204); }
       m = path.match(/^\/api\/sessions\/([^/]+)$/);
       if (m && method === 'PUT') return json(200, { session: await service.putSession(store, user, decodeURIComponent(m[1]), parseBody(req)) });
+      const nm = path.match(/^\/api\/nuance\/([^/]+)$/);
+      if (nm && method === 'PATCH') {
+        const st = await nuance.patchProgress(store, user, decodeURIComponent(nm[1]), (parseBody(req) || {}).st);
+        return st ? json(200, { st }) : json(404, { error: '없는 묶음입니다.' });
+      }
+      if (nm && method === 'DELETE') { await nuance.deleteNuance(store, decodeURIComponent(nm[1])); return empty(204); }
       if (path === '/api/invites' && method === 'POST') {
         const body = parseBody(req) || {};
         if (!body.self && user.role !== 'owner') return json(403, { error: '새 친구 초대는 주인만 할 수 있습니다. 내 새 기기용 코드는 만들 수 있습니다.' });

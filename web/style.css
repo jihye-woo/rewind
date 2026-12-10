@@ -194,3 +194,14 @@ h2{font-size:18px}
 .google-btn::before{content:"G";font-weight:700;font-family:Arial,sans-serif;color:#4285f4}
 .google-btn.wide{width:100%}
 .ro-acts{display:inline-flex;gap:6px;flex-wrap:wrap}
+
+/* 뉘앙스 퀴즈 */
+.nu-situation{font-size:14.5px;font-weight:600;color:var(--accent)}
+.nu-table{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.nu-row{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:2px 12px;padding:10px 12px;border-top:1px solid var(--line);font-size:14.5px}
+.nu-row:first-child{border-top:0}
+.nu-row b{font-family:var(--font-line);font-size:16px}
+.nu-row span{color:var(--ink)}
+.nu-row i{grid-column:1/-1;font-style:normal;font-size:13.5px;color:var(--muted)}
+.nu-row.hl{background:var(--good-bg)} .nu-row.hl b{color:var(--good)}
+.nav a{padding-left:2px;padding-right:2px;font-size:14px}

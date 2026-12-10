@@ -10,6 +10,7 @@
  */
 import { addItems, findItems } from './service.mjs';
 import * as rewinds from './rewinds.mjs';
+import * as nuance from './nuance.mjs';
 
 export const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'rewind', title: 'Rewind 영어 복습', version: '1.0.0' };
@@ -34,6 +35,7 @@ const INSTRUCTIONS = [
   '   wrapped_expression (e.g. "so capable"): merge it into its core (target.core). If the core is not saved yet (core.expr_id is null), first call add_items for the core with the same meaning (picked_by "user"), then merge_into the new meaning id. The combination is kept as a collocation automatically. has_wrapped_duplicates: merge the listed wrapped_duplicates into this meaning.',
   '5. Send ALL fixes in ONE rewinds_apply call. Then tell the user, in Korean, how many meanings you improved and what changed, and the run_id. If the user is unhappy, rewinds_undo with that run_id (or one change_id from rewinds_history).',
   'Never invent progress or remove the original source sentence; the server keeps study progress untouched.',
+  'NUANCE QUIZ (뉘앙스 퀴즈, a separate feature): when the user compares English expressions that share one Korean meaning (e.g. 합리적인 → reasonable / rational / sensible) and wants to practice choosing between them, call add_nuance. Give each member a short Korean nuance and one example, and write at least 2 scenarios per member: a concrete situation in Korean, an English sentence with the right expression in [ ] (the others must sound wrong or clearly less natural there), its Korean translation, and why_ko explaining why this one and not the others. Check find_nuance first to add scenarios to an existing group.',
 ].join('\n');
 
 const relation = {
@@ -115,6 +117,46 @@ export const TOOLS = [
       },
     },
     annotations: { title: '등록된 항목 검색', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'add_nuance',
+    title: '뉘앙스 묶음 등록',
+    description: 'Save a nuance group for the separate nuance quiz: English expressions that share one Korean meaning, each with its nuance, plus scenarios where exactly one of them is the natural choice. The quiz shows the situation and the sentence with a blank and asks which expression fits. Saving the same set of expressions again adds new scenarios to that group.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ko: { type: 'string', description: 'The shared Korean meaning, e.g. "합리적인".' },
+        note: { type: 'string', description: 'One or two Korean lines on how to choose among them (optional).' },
+        members: {
+          type: 'array', minItems: 2, maxItems: 5,
+          items: { type: 'object', properties: {
+            text: { type: 'string', description: 'e.g. "reasonable"' },
+            nuance_ko: { type: 'string', description: 'e.g. "납득할 만한, 적정한"' },
+            example: { type: 'object', properties: { en: { type: 'string', description: 'e.g. "a reasonable price"' }, ko: { type: 'string' } } },
+          }, required: ['text', 'nuance_ko'] },
+        },
+        scenarios: {
+          type: 'array', minItems: 2, maxItems: 30,
+          description: 'At least 2 per member. In each, only the answer is natural.',
+          items: { type: 'object', properties: {
+            answer: { type: 'string', description: 'The member that fits, e.g. "reasonable".' },
+            situation_ko: { type: 'string', description: 'Concrete situation in Korean, e.g. "회의에서 상대 제안에 동의하며"' },
+            en: { type: 'string', description: 'English sentence with the answer in [ ], e.g. "That sounds [reasonable] to me."' },
+            ko: { type: 'string', description: 'Korean translation.' },
+            why_ko: { type: 'string', description: 'Why this one fits and the others do not, in Korean.' },
+          }, required: ['answer', 'en', 'why_ko'] },
+        },
+      },
+      required: ['ko', 'members', 'scenarios'],
+    },
+    annotations: { title: '뉘앙스 묶음 등록', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'find_nuance',
+    title: '뉘앙스 묶음 검색',
+    description: 'Find saved nuance groups by Korean meaning or English expression. Empty query lists all.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+    annotations: { title: '뉘앙스 묶음 검색', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'rewinds_targets',
@@ -222,6 +264,14 @@ async function callTool(name, args, { store, now, user }) {
       content: [{ type: 'text', text: items.length ? JSON.stringify(items) : '일치하는 항목이 없습니다.' }],
       structuredContent: { items },
     };
+  }
+  if (name === 'add_nuance') {
+    const r = await nuance.addNuance(store, args || {}, now);
+    return { content: [{ type: 'text', text: `뉘앙스 묶음 "${r.ko}" (${r.members.join(' / ')}) ${r.status === 'created' ? '새로 만듦' : '장면을 합침'} · 장면 ${r.scenarios}개` + (r.warnings.length ? `\n경고: ${r.warnings.join(' / ')}` : '') }], structuredContent: r };
+  }
+  if (name === 'find_nuance') {
+    const groups = await nuance.findNuance(store, args && args.query);
+    return { content: [{ type: 'text', text: groups.length ? JSON.stringify(groups) : '일치하는 뉘앙스 묶음이 없습니다.' }], structuredContent: { groups } };
   }
   if (name.startsWith('rewinds_')) {
     if (!user || user.role !== 'owner') {

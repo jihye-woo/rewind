@@ -10,11 +10,11 @@ import EXAMPLE from './example.json';
   'use strict';
   var DAY = C.DAY;
   var KEY_LS = 'rewind-key';
-  var VIEWS = ['study', 'items', 'add', 'stats', 'settings'];
+  var VIEWS = ['study', 'items', 'add', 'nuance', 'stats', 'settings'];
   var S = {
     mode: 'loading', note: '', warn: '', view: 'study', items: [], byId: {}, sessions: [],
     sess: null, filter: 'all', detail: null, confirmDel: false, delAsk: null,
-    draftJson: '', preview: null, pick: {}, busy: false, flash: '', key: '', ro: false, me: { role: 'guest', name: '' }, traffic: null, trafficMsg: '', people: null, peopleMsg: '', invite: null, mcpPath: '', revokeAsk: null
+    draftJson: '', preview: null, pick: {}, busy: false, flash: '', key: '', ro: false, nu: null, nuMsg: '', nsess: null, nuDelAsk: null, me: { role: 'guest', name: '' }, traffic: null, trafficMsg: '', people: null, peopleMsg: '', invite: null, mcpPath: '', revokeAsk: null
   };
 
   var GPT_PROMPT = [
@@ -561,6 +561,106 @@ import EXAMPLE from './example.json';
     return h;
   }
 
+  /* ---------- 뉘앙스 퀴즈 (별도 기능) ---------- */
+  // 같은 한국어 뜻의 영어 표현들 중, 장면에 맞는 것을 고른다. 단어장·학습 세션과 따로 진도를 쌓는다
+  function loadNuance() {
+    S.nuMsg = '';
+    return api('GET', 'api/nuance').then(function (d) { S.nu = d.groups || []; render(); },
+      function (e) { if (e.code === 401) { S.mode = 'nokey'; } else { S.nu = S.nu || []; S.nuMsg = '뉘앙스 묶음을 불러오지 못했습니다.'; } render(); });
+  }
+  function nuDue(g, now) { return !g.st || C.recallP(g.st, now) < C.CFG.dueP; }
+  function nuPlan(now) {
+    var pool = (S.nu || []).filter(function (g) { return g.scenarios.length; });
+    var due = pool.filter(function (g) { return nuDue(g, now); })
+      .sort(function (a, b) { return (a.st ? 1 : 0) - (b.st ? 1 : 0) || (a.st && b.st ? C.recallP(a.st, now) - C.recallP(b.st, now) : 0); });
+    var order = due.length ? due : C.shuffle(pool); // 복습할 때가 된 묶음이 없으면 그냥 연습
+    var groups = order.slice(0, 6), cards = [], round = 0;
+    // 묶음마다 장면 하나씩, 자리가 남으면 정답이 다른 장면을 하나 더
+    while (cards.length < 6 && round < 3) {
+      groups.forEach(function (g) {
+        if (cards.length >= 6) return;
+        var start = ((g.st && g.st.seen) || 0) + round, used = cards.filter(function (c) { return c.gid === g.id; }).map(function (c) { return c.sc.answer; });
+        for (var i = 0; i < g.scenarios.length; i++) {
+          var sc = g.scenarios[(start + i) % g.scenarios.length];
+          if (used.indexOf(sc.answer) === -1) { cards.push({ gid: g.id, sc: sc }); return; }
+        }
+      });
+      round++;
+    }
+    return C.shuffle(cards);
+  }
+  function nuGroup(id) { return (S.nu || []).filter(function (g) { return g.id === id; })[0]; }
+  function nuStart() {
+    var cards = nuPlan(Date.now());
+    if (!cards.length) return;
+    S.nsess = { cards: cards.map(function (c) { var g = nuGroup(c.gid); return { gid: c.gid, sc: c.sc, options: C.shuffle(g.members.map(function (m) { return m.text; })) }; }), idx: 0, answered: null, right: 0, total: 0, retried: {} };
+    render(); window.scrollTo(0, 0);
+  }
+  function nuAnswer(i) {
+    var s = S.nsess, c = s.cards[s.idx]; if (s.answered != null) return;
+    s.answered = i;
+    var ok = c.options[i] === c.sc.answer, g = nuGroup(c.gid), now = Date.now();
+    if (!c.retry) {
+      s.total++; if (ok) s.right++;
+      g.st = C.applyResult(g.st, ok ? 'right' : 'wrong', now);
+      var st = g.st, gid = g.id;
+      qwrite('nu:' + gid, function () { return api('PATCH', 'api/nuance/' + encodeURIComponent(gid), { st: st }); }); // 손님이면 저장하지 않는다
+      if (!ok && !s.retried[c.sc.key]) { s.retried[c.sc.key] = 1; s.cards.push({ gid: c.gid, sc: c.sc, options: C.shuffle(c.options), retry: true }); }
+    }
+    render();
+  }
+  function nuCompare(g, hl) {
+    return '<div class="nu-table">' + g.members.map(function (m) {
+      return '<div class="nu-row' + (m.text === hl ? ' hl' : '') + '"><b>' + esc(m.text) + '</b><span>' + esc(m.nuance_ko) + '</span>' +
+        (m.example && m.example.en ? '<i>' + esc(m.example.en) + (m.example.ko ? ' — ' + esc(m.example.ko) : '') + '</i>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  function nuQuizView() {
+    var s = S.nsess;
+    if (s.idx >= s.cards.length) {
+      return '<div class="card"><h2>뉘앙스 퀴즈를 마쳤습니다</h2><div class="tiles"><div class="tile"><b>' + s.right + ' / ' + s.total + '</b><span>맞힌 장면</span></div></div>' +
+        (S.ro ? '<p class="small">읽기 전용이라 결과는 저장되지 않았습니다.</p>' : '') +
+        '<div class="row2"><button class="btn" data-act="nu-close">목록으로</button><button class="btn primary" data-act="nu-start">한 번 더</button></div></div>';
+    }
+    var c = s.cards[s.idx], g = nuGroup(c.gid), a = s.answered, h = '';
+    h += '<div class="progress"><span>' + (s.idx + 1) + ' / ' + s.cards.length + '</span><div class="bar"><i style="width:' + Math.round(s.idx / s.cards.length * 100) + '%"></i></div>' +
+      (S.ro ? '<span class="pill">체험 · 기록 안 됨</span>' : '') + '<button class="btn quiet" data-act="nu-close">그만하기</button></div>';
+    h += '<div class="card"><div class="kind">뉘앙스 · ' + esc(g.ko) + (c.retry ? ' · 다시 풀기' : '') + '</div>' +
+      (c.sc.situation_ko ? '<div class="nu-situation">' + esc(c.sc.situation_ko) + '</div>' : '') +
+      '<div class="en">' + lineHtml(c.sc.en, a == null) + '</div>' + (a != null && c.sc.ko ? '<div class="ko">' + esc(c.sc.ko) + '</div>' : '') +
+      '<div class="q">빈칸에 가장 자연스러운 말은?</div><div class="opts">' + c.options.map(function (o, i) {
+        var cls = 'opt en-opt'; if (a != null) cls += o === c.sc.answer ? ' right' : (a === i ? ' wrong' : '');
+        return '<button class="' + cls + '" data-act="nu-answer" data-i="' + i + '"' + (a != null ? ' disabled' : '') + '><span class="k">' + (i + 1) + '</span><span>' + esc(o) + '</span></button>';
+      }).join('') + '</div>';
+    if (a != null) {
+      var ok = c.options[a] === c.sc.answer;
+      h += '<hr><div class="verdict ' + (ok ? 'ok' : 'no') + '">' + (ok ? '맞았습니다' : '정답은 ' + esc(c.sc.answer) + (c.retry ? '' : ' · 마지막에 한 번 더 나옵니다')) + '</div>' +
+        (c.sc.why_ko ? '<div class="note">' + esc(c.sc.why_ko) + '</div>' : '') + nuCompare(g, c.sc.answer);
+    }
+    h += '</div>' + (a != null ? '<button class="btn primary" data-act="nu-next" data-primary>다음</button>' : '');
+    return h;
+  }
+  function nuanceView() {
+    if (S.nu == null) { loadNuance(); return '<div class="card empty">불러오는 중…</div>'; }
+    if (S.nsess) return nuQuizView();
+    var now = Date.now(), groups = S.nu, due = groups.filter(function (g) { return g.scenarios.length && nuDue(g, now); }).length, h = '';
+    h += '<div class="card"><h2>뉘앙스 퀴즈</h2><p class="small">뜻이 같은 영어 표현들 중에서, 장면에 가장 자연스러운 것을 고릅니다. 단어 학습과 따로 진도가 쌓입니다.</p>' +
+      (groups.length ? '<div class="small">묶음 ' + groups.length + '개 · 복습할 묶음 ' + due + '개</div><button class="btn primary" data-act="nu-start">뉘앙스 퀴즈 시작</button>' : '') + '</div>';
+    if (S.nuMsg) h += '<div class="notice warn">' + esc(S.nuMsg) + '</div>';
+    if (!groups.length) {
+      return h + '<div class="card empty"><p>아직 뉘앙스 묶음이 없습니다.</p><p class="small">ChatGPT에서 "합리적인: reasonable, rational, sensible 뉘앙스 퀴즈로 등록해 줘"처럼 말하면 GPT가 장면과 함께 등록합니다.</p></div>';
+    }
+    h += '<div class="sec">묶음</div>';
+    h += groups.map(function (g) {
+      var st = g.st, del = S.ro ? '' : S.nuDelAsk === g.id
+        ? '<div class="row2"><button class="btn sm" data-act="nu-del-cancel">취소</button><button class="btn sm danger" data-act="nu-del-yes" data-id="' + esc(g.id) + '">이 묶음 삭제</button></div>'
+        : '<button class="btn sm quiet" data-act="nu-del" data-id="' + esc(g.id) + '" style="align-self:flex-start">삭제</button>';
+      return '<div class="card"><div class="panel-h"><h2>' + esc(g.ko) + '</h2><span class="small">장면 ' + g.scenarios.length + '개' + (st ? ' · 맞힘 ' + st.right + ' / 틀림 ' + st.wrong : ' · 아직 안 풂') + '</span></div>' +
+        (g.note ? '<div class="note">' + esc(g.note) + '</div>' : '') + nuCompare(g) + del + '</div>';
+    }).join('');
+    return h;
+  }
+
   /* ---------- 설정: 백업, 사람과 기기, ChatGPT, 접속 기록 ---------- */
   function settingsView() {
     if (isGuest()) return '<div class="card"><h2>설정</h2><p class="small">읽기 전용으로 보는 중입니다. 초대받으면 백업, 기기 추가, ChatGPT 연결을 할 수 있습니다.</p><button class="btn primary" data-act="key-open" style="align-self:flex-start">초대 코드 입력</button></div>';
@@ -682,6 +782,7 @@ import EXAMPLE from './example.json';
     else if (S.view === 'items') h += itemsView();
     else if (S.view === 'add') h += S.ro ? '<div class="card empty"><p>등록은 초대받은 사람만 할 수 있습니다.</p></div>' : addView();
     else if (S.view === 'settings') h += settingsView();
+    else if (S.view === 'nuance') h += nuanceView();
     else h += statsView();
     m.innerHTML = h;
   }
@@ -719,6 +820,17 @@ import EXAMPLE from './example.json';
     },
     next: function () { advance(); },
     quit: function () { finish(); render(); },
+    'nu-start': function () { nuStart(); },
+    'nu-answer': function (el) { nuAnswer(+el.getAttribute('data-i')); },
+    'nu-next': function () { S.nsess.idx++; S.nsess.answered = null; render(); window.scrollTo(0, 0); },
+    'nu-close': function () { S.nsess = null; if (S.ro) { S.nu = null; } render(); }, // 체험: 화면에서만 바뀐 진도를 버린다
+    'nu-del': function (el) { S.nuDelAsk = el.getAttribute('data-id'); render(); },
+    'nu-del-cancel': function () { S.nuDelAsk = null; render(); },
+    'nu-del-yes': function (el) {
+      var id = el.getAttribute('data-id'); S.nuDelAsk = null;
+      S.nu = S.nu.filter(function (g) { return g.id !== id; }); render();
+      qwrite('nu-del:' + id, function () { return api('DELETE', 'api/nuance/' + encodeURIComponent(id)); });
+    },
     'close-sess': function () {
       S.sess = null;
       if (S.ro) { load(); return; } // 체험 세션: 화면에서 바뀐 진도·세션을 버리고 서버의 상태로 되돌린다
@@ -787,7 +899,7 @@ import EXAMPLE from './example.json';
     }
   };
   // 손님은 읽기만 한다. 등록·삭제·켜기/끄기·백업 버튼을 누르면 안내만 한다
-  ['toggle', 'row-del', 'del', 'save', 'backup', 'go-pending'].forEach(function (name) {
+  ['toggle', 'row-del', 'del', 'save', 'backup', 'go-pending', 'nu-del'].forEach(function (name) {
     var fn = ACT[name];
     ACT[name] = function (el) {
       if (isGuest() && name !== 'go-pending') { S.warn = '보기 전용입니다. 초대 코드를 받아 입력하면 등록·삭제·켜기/끄기를 할 수 있습니다.'; showWarn(); return; }
