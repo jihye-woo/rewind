@@ -23,11 +23,14 @@
  *   GET  /api/traffic             IP별 접속 기록                                     주인
  *   POST /api/import              백업 되살리기                                      주인
  *
+ *   GET  /auth/google/start, /auth/google/callback   Google 로그인 (google.mjs). 결과는 화면 주소의 #google=…
+ *
  *   POST /mcp/{MCP 키}            MCP 엔드포인트 (ChatGPT가 호출). 키에 따라 누구의 진도로 볼지 정해진다
  */
 import { handleMcp, SUPPORTED_VERSIONS } from './mcp.mjs';
 import * as service from './service.mjs';
 import * as users from './users.mjs';
+import * as google from './google.mjs';
 
 const MAX_BODY = 256 * 1024;
 const MAX_UA = 200;
@@ -63,6 +66,16 @@ function readCookie(header) {
   return '';
 }
 const withCookie = (res, cookie) => ({ ...res, cookies: [...(res.cookies || []), cookie] });
+function readNamedCookie(header, name) {
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i !== -1 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+}
+/** Google 이 보내 주는 콜백은 다른 사이트에서 오는 이동이라 SameSite=Lax 로 둔다. 10분짜리 */
+const shortCookie = (config, name, value, sub = '') => `${name}=${value}; Path=${cookiePath(config)}${sub}; Max-Age=${value ? 600 : 0}; HttpOnly; Secure; SameSite=Lax`;
+const redirectTo = (location) => ({ status: 302, headers: { location, 'cache-control': 'no-store', ...SECURITY }, body: '' });
 
 const READ_ONLY = { error: '보기 전용입니다. 초대 코드를 받아 입력하면 쓸 수 있습니다.' };
 const OWNER_ONLY = { error: '주인만 할 수 있습니다.' };
@@ -148,6 +161,29 @@ async function handle(req, deps, method, path, auth) {
   const { store, config, assets } = deps;
   const now = deps.now ? deps.now() : Date.now();
   try {
+    // ---- Google 로그인 ----
+    if (path === '/auth/google/start' || path === '/auth/google/callback') {
+      const home = (result) => (config.basePath || '') + '/#google=' + result;
+      if (!google.enabled(config)) return redirectTo(home('off'));
+      if (method !== 'GET') return empty(405, { allow: 'GET' });
+      if (path === '/auth/google/start') {
+        const s = google.start(req, config, now);
+        return withCookie(redirectTo(s.location), shortCookie(config, google.STATE_COOKIE, s.cookie, 'auth/'));
+      }
+      const r = await google.callback(req, config, new URLSearchParams(req.query || ''), readNamedCookie(req.headers.cookie, google.STATE_COOKIE), now, deps.fetch);
+      const clearState = shortCookie(config, google.STATE_COOKIE, '', 'auth/');
+      if (!r.ok) return withCookie(redirectTo(home(r.reason)), clearState);
+      const found = await users.resolveGoogle(store, config, r);
+      if (found && found.user) {
+        const token = await users.issueToken(store, found.user.uid, now);
+        return withCookie(withCookie(redirectTo(home('ok')), clearState), loginCookie(config, token));
+      }
+      if (found && found.revoked) return withCookie(redirectTo(home('revoked')), clearState);
+      // 처음 보는 계정: 초대 코드를 넣으면 연결되도록 서명한 쿠키에 잠시 담아 둔다
+      const pending = google.sign(config, { sub: r.sub, email: r.email, name: r.name, exp: now + 600000 });
+      return withCookie(withCookie(redirectTo(home('unregistered')), clearState), shortCookie(config, google.PENDING_COOKIE, pending));
+    }
+
     // ---- 앱 화면과 아이콘 ----
     if (STATIC[path]) {
       if (method !== 'GET' && method !== 'HEAD') return empty(405, { allow: 'GET' });
@@ -181,8 +217,12 @@ async function handle(req, deps, method, path, auth) {
       if (path === '/api/logout' && method === 'POST') return withCookie(empty(204), logoutCookie(config));
       if (path === '/api/invites/redeem' && method === 'POST') {
         const r = await users.redeemInvite(store, (parseBody(req) || {}).code, now);
-        return r ? withCookie(json(200, { me: r.user }), loginCookie(config, r.token))
-          : json(400, { error: '초대 코드가 맞지 않거나, 이미 썼거나, 기한(24시간)이 지났습니다.' });
+        if (!r) return json(400, { error: '초대 코드가 맞지 않거나, 이미 썼거나, 기한(24시간)이 지났습니다.' });
+        // 방금 Google 로 로그인하려던 계정이 있으면 이 사람에 연결한다. 다음부터는 Google 로그인만으로 들어온다
+        const g = google.enabled(config) && google.unsign(config, readNamedCookie(req.headers.cookie, google.PENDING_COOKIE), now);
+        let res = withCookie(json(200, { me: r.user, google: g ? g.email : null }), loginCookie(config, r.token));
+        if (g) { await users.bindGoogle(store, g, r.user.uid, now); res = withCookie(res, shortCookie(config, google.PENDING_COOKIE, '')); }
+        return res;
       }
       if (!user || (user.role === 'guest' && !config.publicRead)) return json(401, { error: '접속 키가 없거나 올바르지 않습니다.' });
       if (auth.via === 'cookie' && method !== 'GET' && method !== 'HEAD' && crossSite(req)) return json(403, { error: '다른 사이트에서 온 요청입니다.' });
@@ -195,7 +235,7 @@ async function handle(req, deps, method, path, auth) {
 
       // 누구나. 손님은 주인의 화면을 읽기만 한다
       if (path === '/api/me' && method === 'GET') {
-        const me = json(200, { role: user.role, name: user.name, uid: user.uid });
+        const me = json(200, { role: user.role, name: user.name, uid: user.uid, google: google.enabled(config) });
         return auth.via === 'cookie' ? withCookie(me, loginCookie(config, auth.token)) : me; // 쓸 때마다 400일을 다시 센다
       }
       if (path === '/api/state' && method === 'GET') {

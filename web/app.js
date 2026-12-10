@@ -94,6 +94,24 @@ import EXAMPLE from './example.json';
     }
     try { S.key = localStorage.getItem(KEY_LS) || ''; } catch (e) { S.key = ''; }
   }
+  /** Google 로그인에서 돌아왔을 때 (#google=결과) 안내를 정한다 */
+  var GOOGLE_MSG = {
+    unregistered: '이 Google 계정은 아직 연결되지 않았습니다. 받은 초대 코드를 위 칸에 넣으면 이 계정이 연결되고, 다음부터는 Google 로그인만으로 들어옵니다. (10분 안에)',
+    revoked: '접속이 끊긴 계정입니다. 주인에게 새 초대 코드를 받아 주세요.',
+    cancelled: 'Google 로그인을 취소했습니다.',
+    unverified: '이메일 인증이 끝나지 않은 Google 계정입니다.',
+    state: 'Google 로그인이 시간이 지나 끊겼습니다. 다시 눌러 주세요.',
+    token: 'Google 로그인을 확인하지 못했습니다. 다시 눌러 주세요.',
+    off: '이 서버에는 Google 로그인이 설정되어 있지 않습니다.'
+  };
+  function readGoogleResult() {
+    var m = (location.hash || '').match(/google=([a-z]+)/);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + '#study');
+    if (m[1] === 'ok') { S.note = 'Google 계정으로 로그인했습니다.'; return; }
+    S.googleMsg = GOOGLE_MSG[m[1]] || GOOGLE_MSG.token;
+  }
+  function googleBtn(cls) { return S.me.google ? '<a class="btn ' + (cls || '') + ' google-btn" href="auth/google/start">Google로 로그인</a>' : ''; }
   function forgetStoredKey() { try { localStorage.removeItem(KEY_LS); } catch (e) { /* 무시 */ } }
   /** 키를 쿠키로 바꾼다. 성공하면 키를 잊는다. */
   async function login(key) {
@@ -170,7 +188,7 @@ import EXAMPLE from './example.json';
       var both = await Promise.all([api('GET', 'api/me'), api('GET', 'api/state')]), d = both[1];
       S.me = both[0];
       S.items = d.items || []; S.sessions = d.sessions || []; reindex();
-      S.ro = !!d.readOnly; S.mode = 'ready'; S.note = '';
+      S.ro = !!d.readOnly; S.mode = S.googleMsg ? 'nokey' : 'ready'; if (S.googleMsg) { S.flash = S.googleMsg; S.googleMsg = ''; }
     } catch (e) {
       if (e.code === 401) { S.mode = 'nokey'; S.flash = '로그인이 끊겼거나 이 서버는 읽기 전용 보기를 허용하지 않습니다. 초대 코드나 키를 넣어 주세요.'; }
       else { S.mode = S.mode === 'ready' ? 'ready' : 'error'; S.note = '서버에서 데이터를 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.'; }
@@ -186,7 +204,7 @@ import EXAMPLE from './example.json';
     // /english 로 열렸으면 /english/ 로 바꿔 둔다. 그래야 #study 같은 링크가 페이지를 다시 불러오지 않는다
     var bp = new URL(document.baseURI).pathname;
     if (location.pathname + '/' === bp) history.replaceState(null, '', bp + location.search + location.hash);
-    readKey(); route(); render();
+    readGoogleResult(); readKey(); route(); render();
     if (!S.key) { load(); return; } // 쿠키가 있으면 그 사람으로, 없으면 손님(읽기 전용)으로 연다
     login(S.key).then(load, function (e) {
       if (e.code === 401) { forgetStoredKey(); S.mode = 'nokey'; S.flash = '키가 맞지 않습니다. 키가 바뀌었다면 새 키를 넣거나 초대 코드를 받아 주세요.'; render(); }
@@ -644,7 +662,8 @@ import EXAMPLE from './example.json';
     return '<div class="card"><h2>초대 코드를 입력하세요</h2><p class="small">초대받은 사람은 단어장을 같이 쓰고, 학습 진도는 따로 쌓입니다. 받은 8자리 코드를 넣으면 이 기기에 열쇠가 저장됩니다. 접속 키가 있으면 그것을 넣어도 됩니다.</p>' +
       '<label class="small" for="key-input">초대 코드 또는 접속 키</label><input id="key-input" class="key-input" autocomplete="off" spellcheck="false" autocapitalize="characters">' +
       (S.flash ? '<div class="msgs"><div class="e">' + esc(S.flash) + '</div></div>' : '') +
-      '<div class="row2"><button class="btn" data-act="key-cancel">읽기 전용으로 보기</button><button class="btn primary" data-act="key-save">확인</button></div></div>';
+      '<div class="row2"><button class="btn" data-act="key-cancel">읽기 전용으로 보기</button><button class="btn primary" data-act="key-save">확인</button></div>' +
+      (S.me.google ? '<div class="small" style="text-align:center">또는</div>' + googleBtn('wide') : '') + '</div>';
   }
 
   /* ---------- render & events ---------- */
@@ -655,7 +674,7 @@ import EXAMPLE from './example.json';
     if (S.note) h += '<div class="notice">' + esc(S.note) + '</div>';
     h += '<div class="notice warn" id="warn"' + (S.warn ? '' : ' hidden') + '>' + esc(S.warn) + '</div>';
     var addLink = document.querySelector('.nav a[href="#add"]'); if (addLink) addLink.hidden = S.ro && S.mode === 'ready';
-    if (S.ro && S.mode === 'ready') h += '<div class="notice ro-bar"><span>읽기 전용으로 보는 중입니다. 초대받으면 같이 쓸 수 있습니다.</span> <button class="btn sm" data-act="key-open">초대 코드 입력</button></div>';
+    if (S.ro && S.mode === 'ready') h += '<div class="notice ro-bar"><span>읽기 전용으로 보는 중입니다. 초대받으면 같이 쓸 수 있습니다.</span> <span class="ro-acts">' + googleBtn('sm') + '<button class="btn sm" data-act="key-open">초대 코드 입력</button></span></div>';
     if (S.mode === 'loading') h += '<div class="card empty">불러오는 중…</div>';
     else if (S.mode === 'nokey') h += keyView();
     else if (S.mode === 'error') h += '<button class="btn primary" data-act="reload">다시 시도</button>';
@@ -725,7 +744,7 @@ import EXAMPLE from './example.json';
       S.flash = ''; S.mode = 'loading'; render();
       var fail = function (msg) { S.mode = 'nokey'; S.flash = msg; render(); };
       if (code.length === 8 && v.length <= 12) { // 초대 코드: 서버가 바로 로그인 쿠키를 내려 준다
-        api('POST', 'api/invites/redeem', { code: code }).then(function () { S.flash = ''; load(); },
+        api('POST', 'api/invites/redeem', { code: code }).then(function (r) { S.flash = ''; if (r && r.google) S.note = 'Google 계정(' + r.google + ')을 연결했습니다. 다음부터는 Google 로그인만으로 들어옵니다.'; load(); },
           function (e) { fail(e.code ? e.message : '서버에 연결하지 못했습니다.'); });
         return;
       }

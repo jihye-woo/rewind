@@ -10,7 +10,8 @@ import { pathToFileURL } from 'node:url';
 import { route } from './http.mjs';
 import { createMemoryStore, createMemoryTraffic } from './store-memory.mjs';
 
-export async function startLocal({ port = 8787, store = createMemoryStore(), traffic = createMemoryTraffic(), appKey = 'dev-app-key', mcpKey = 'dev-mcp-key', publicRead = true, now } = {}) {
+export async function startLocal({ port = 8787, store = createMemoryStore(), traffic = createMemoryTraffic(), appKey = 'dev-app-key', mcpKey = 'dev-mcp-key', publicRead = true, now,
+  googleClientId = process.env.GOOGLE_CLIENT_ID || '', googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '', ownerEmails = (process.env.OWNER_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean), fetch: fetchImpl } = {}) {
   // 로컬은 서비스 경로 없이 루트에서 띄운다
   const { assets } = await import('../dist/web-assets.mjs');
   const server = http.createServer(async (req, res) => {
@@ -18,10 +19,10 @@ export async function startLocal({ port = 8787, store = createMemoryStore(), tra
     for await (const c of req) chunks.push(c);
     const url = new URL(req.url, 'http://localhost');
     const out = await route({
-      method: req.method, path: url.pathname, headers: req.headers,
+      method: req.method, path: url.pathname, query: url.search.slice(1), headers: req.headers,
       body: chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined,
       ip: req.socket.remoteAddress,
-    }, { store, traffic, config: { appKey, mcpKey, publicRead }, assets, now });
+    }, { store, traffic, config: { appKey, mcpKey, publicRead, googleClientId, googleClientSecret, ownerEmails }, assets, now, fetch: fetchImpl });
     res.writeHead(out.status, { ...out.headers, ...(out.cookies ? { 'set-cookie': out.cookies } : {}) });
     res.end(out.base64 ? Buffer.from(out.body, 'base64') : out.body);
   });

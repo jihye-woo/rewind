@@ -12,7 +12,11 @@ import { assets } from '../dist/web-assets.mjs';
 const store = createDynamoStore({ tableName: process.env.TABLE_NAME });
 const traffic = process.env.TRAFFIC_TABLE_NAME ? createDynamoTraffic({ tableName: process.env.TRAFFIC_TABLE_NAME }) : undefined;
 const basePath = (process.env.BASE_PATH || '').replace(/\/+$/, '');
-const config = { appKey: process.env.APP_KEY, mcpKey: process.env.MCP_KEY, publicRead: process.env.PUBLIC_READ === 'true', basePath };
+const config = {
+  appKey: process.env.APP_KEY, mcpKey: process.env.MCP_KEY, publicRead: process.env.PUBLIC_READ === 'true', basePath,
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '', googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  ownerEmails: (process.env.OWNER_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
+};
 
 export async function handler(event) {
   let path = event.rawPath || '/';
@@ -26,6 +30,7 @@ export async function handler(event) {
   const res = await route({
     method: event.requestContext?.http?.method || 'GET',
     path,
+    query: event.rawQueryString || '',
     // HTTP API는 헤더 이름을 소문자로 주고, 쿠키는 headers 가 아니라 event.cookies 배열로 준다
     headers: { ...(event.headers || {}), ...(event.cookies && event.cookies.length ? { cookie: event.cookies.join('; ') } : {}) },
     body,

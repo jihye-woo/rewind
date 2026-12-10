@@ -188,3 +188,9 @@ h2{font-size:18px}
 
 /* 뜻이 여럿인 표현: 몇 번째 뜻인지 */
 .sense-no{font-family:var(--font-ui);font-size:.55em;font-weight:600;vertical-align:middle;color:var(--accent);border:1px solid currentColor;border-radius:99px;padding:1px 7px;margin-left:6px;white-space:nowrap;letter-spacing:0}
+
+/* Google 로그인 버튼 */
+.google-btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}
+.google-btn::before{content:"G";font-weight:700;font-family:Arial,sans-serif;color:#4285f4}
+.google-btn.wide{width:100%}
+.ro-acts{display:inline-flex;gap:6px;flex-wrap:wrap}

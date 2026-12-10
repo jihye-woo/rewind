@@ -10,6 +10,7 @@
  *   TOKEN/<hash>      { uid, createdAt }          기기 하나에 열쇠 하나
  *   INVITE/<hash>     { name, target, createdBy, createdAt, expiresAt, usedAt?, uid? }
  *   MCPKEY/<hash>     { uid }                      사람마다 ChatGPT 연결 주소 하나
+ *   GOOGLE/<sub>      { uid, email, name, createdAt }  Google 계정 ↔ 사람 (초대 코드를 넣을 때 연결된다)
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { InputError } from './service.mjs';
@@ -99,9 +100,30 @@ export async function redeemInvite(store, code, now) {
   const claimed = await store.claimInvite(sk, now, uid);
   if (!claimed) return null;
   if (pending.target === 'new') await store.putDoc('USER', uid, { uid, name: claimed.name, createdAt: now });
+  return { token: await issueToken(store, uid, now), user: await userOf(store, uid) };
+}
+
+/** 기기(브라우저) 하나에 쓸 열쇠를 새로 만든다. 저장소에는 해시만 남는다 */
+export async function issueToken(store, uid, now) {
   const token = randomBytes(24).toString('base64url');
   await store.putDoc('TOKEN', hashSecret(token), { uid, createdAt: now });
-  return { token, user: await userOf(store, uid) };
+  return token;
+}
+
+/**
+ * Google 계정으로 사람을 찾는다.
+ * @returns {{user}} 연결된 사람, {revoked: true} 접속이 끊긴 사람, 또는 null(아직 연결되지 않음)
+ */
+export async function resolveGoogle(store, config, { sub, email }) {
+  if ((config.ownerEmails || []).includes(String(email || '').toLowerCase())) return { user: OWNER };
+  const g = await store.getDoc('GOOGLE', sub);
+  if (!g) return null;
+  const user = await userOf(store, g.uid);
+  return user ? { user } : { revoked: true };
+}
+
+export async function bindGoogle(store, { sub, email, name }, uid, now) {
+  await store.putDoc('GOOGLE', sub, { uid, email: String(email || '').toLowerCase(), name: String(name || '').slice(0, 60), createdAt: now });
 }
 
 /** 주인이 보는 사람 목록과 최근 30일의 초대. */

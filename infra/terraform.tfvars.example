@@ -17,3 +17,9 @@ base_path = "english"
 
 # 키 없이도 읽기 전용으로 보여 줄지 (기본 true)
 # public_read = true
+
+# Google 로그인 (선택). 리디렉션 URI: https://<도메인>/<base_path>/auth/google/callback
+# google_client_id     = "....apps.googleusercontent.com"
+# google_client_secret = ""   # 또는 export TF_VAR_google_client_secret='...'
+# owner_emails         = ["me@gmail.com"]
+

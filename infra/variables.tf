@@ -61,3 +61,22 @@ variable "public_read" {
   type        = bool
   default     = true
 }
+
+variable "google_client_id" {
+  description = "Google 로그인 OAuth 클라이언트 ID. 비우면 Google 로그인을 끈다"
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Google 로그인 OAuth 클라이언트 보안 비밀. tfvars 나 TF_VAR_google_client_secret 로만 넘긴다"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "owner_emails" {
+  description = "Google 로 로그인하면 주인이 되는 이메일"
+  type        = list(string)
+  default     = []
+}

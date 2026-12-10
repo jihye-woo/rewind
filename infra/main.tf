@@ -152,12 +152,15 @@ resource "aws_lambda_function" "this" {
 
   environment {
     variables = {
-      TABLE_NAME         = aws_dynamodb_table.this.name
-      TRAFFIC_TABLE_NAME = aws_dynamodb_table.traffic.name
-      APP_KEY            = local.app_key
-      MCP_KEY            = random_password.mcp_key.result
-      PUBLIC_READ        = tostring(var.public_read)
-      BASE_PATH          = local.base_path
+      TABLE_NAME           = aws_dynamodb_table.this.name
+      TRAFFIC_TABLE_NAME   = aws_dynamodb_table.traffic.name
+      APP_KEY              = local.app_key
+      MCP_KEY              = random_password.mcp_key.result
+      PUBLIC_READ          = tostring(var.public_read)
+      BASE_PATH            = local.base_path
+      GOOGLE_CLIENT_ID     = var.google_client_id
+      GOOGLE_CLIENT_SECRET = var.google_client_secret
+      OWNER_EMAILS         = join(",", var.owner_emails)
     }
   }
 
